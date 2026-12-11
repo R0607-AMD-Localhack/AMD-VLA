@@ -14,15 +14,25 @@ import urllib.request
 ROBOT = os.environ.get("ROBOT", "http://jetson:8081").rstrip("/")
 LEMONADE = os.environ.get("LEMONADE", "http://127.0.0.1:13305/api/v1").rstrip("/")
 MODEL = os.environ.get("LEMONADE_MODEL", "Gemma-4-E2B-it-GGUF")
-MAX_LOOKS = int(os.environ.get("MAX_LOOKS", "8"))
+MAX_LOOKS = int(os.environ.get("MAX_LOOKS", "20"))
 
 LEFT_X = float(os.environ.get("LEFT_X", "0.40"))
 RIGHT_X = float(os.environ.get("RIGHT_X", "0.60"))
 NEAR_H = float(os.environ.get("NEAR_H", "0.28"))
 NEAR_BOTTOM = float(os.environ.get("NEAR_BOTTOM", "0.55"))
+# Seconds per pulse. Spins are shorter so the cup does not slide out of view; the last
+# approach pulses are shorter so the claw does not push the cup away.
+DRIVE_SECONDS = float(os.environ.get("DRIVE_SECONDS", "0.6"))
+SPIN_SECONDS = float(os.environ.get("SPIN_SECONDS", "0.4"))
+CLOSE_SECONDS = float(os.environ.get("CLOSE_SECONDS", "0.3"))
+CLOSE_H = NEAR_H * float(os.environ.get("CLOSE_FRACTION", "0.7"))
 
 PULSES = {
     "none": ("I do not see the cup. Turning.", -0.6, 0.6),
+    "lost_right": ("I lost the cup on the right. Turning right.", 0.6, -0.6),
+    "lost_left": ("I lost the cup on the left. Turning left.", -0.6, 0.6),
+    "spin_left": ("The cup is close and left. Turning in place.", -0.6, 0.6),
+    "spin_right": ("The cup is close and right. Turning in place.", 0.6, -0.6),
     "left": ("The cup is left. Turning left.", 0.55, 0.7),
     "right": ("The cup is right. Turning right.", 0.7, 0.55),
     "forward": ("The cup is ahead. Driving forward.", 0.6, 0.6),
@@ -115,13 +125,24 @@ def cup_from_response(data):
     return bool(json.loads(text.strip())["cup"])
 
 
-def pulse(kind):
+def say(text, **fields):
+    """Print the log line and show it on the robot page. The robot page is best effort."""
+    print(text, flush=True)
+    try:
+        request("POST", ROBOT + "/log", {"text": text, **fields}, timeout=5)
+    except Exception:
+        pass
+
+
+def pulse(kind, seconds=None, **fields):
     line, left, right = PULSES[kind]
-    print(line, flush=True)
+    if seconds is None:
+        seconds = SPIN_SECONDS if left * right < 0 else DRIVE_SECONDS
+    say(line, **fields)
     request(
         "POST",
         ROBOT + "/drive",
-        {"left": left, "right": right, "seconds": 0.6},
+        {"left": left, "right": right, "seconds": seconds},
         timeout=20,
     )
 
@@ -137,8 +158,7 @@ def box_ratios(box, eye_h, eye_w):
 
 def report_reach():
     look = json.loads(request("GET", ROBOT + "/look", timeout=20))
-    if look.get("frame"):
-        open("last_eye.jpg", "wb").write(base64.b64decode(look["frame"]))
+    save_frame(look)
     box = look.get("box")
     if not box:
         print(
@@ -159,23 +179,37 @@ def report_reach():
     return 0
 
 
-def grab_the_cup():
+def save_frame(look):
+    if look.get("frame"):
+        with open("last_eye.jpg", "wb") as f:
+            f.write(base64.b64decode(look["frame"]))
+
+
+def lost_pulse(last_side):
+    if last_side == "right":
+        pulse("lost_right", cup=False)
+    elif last_side == "left":
+        pulse("lost_left", cup=False)
+    else:
+        pulse("none", cup=False)
+
+
+def run_loop():
+    last_side = None  # where the cup was last confirmed, to turn back toward it
     for _ in range(MAX_LOOKS):
         look = json.loads(request("GET", ROBOT + "/look", timeout=20))
-        if look.get("frame"):
-            open("last_eye.jpg", "wb").write(base64.b64decode(look["frame"]))
+        save_frame(look)
         box = look.get("box")
         if not box or not look.get("crop"):
-            pulse("none")
+            lost_pulse(last_side)
             continue
         try:
             is_cup = cup_from_response(lemonade_chat(look["crop"]))
         except Exception as exc:
-            print(f"Lemonade did not answer. Stopping. {exc}", flush=True)
-            stop()
-            return
+            say(f"Lemonade did not answer. Stopping. {exc}")
+            return "Stopped: Lemonade did not answer."
         if not is_cup:
-            pulse("none")
+            lost_pulse(last_side)
             continue
         center, height_ratio, bottom_ratio = box_ratios(box, look["height"], look["width"])
         print(
@@ -183,22 +217,41 @@ def grab_the_cup():
             flush=True,
         )
         horizontal, distance = classify(box, look["height"], look["width"])
+        fields = {"cup": True, "horizontal": horizontal, "distance": distance}
+        last_side = horizontal if horizontal != "center" else last_side
         if horizontal == "center" and distance == "near":
-            print("The cup is in reach. Stopping. Closing the claw.", flush=True)
             stop()
+            say("The cup is in reach. Stopping. Closing the claw.", **fields)
             try:
-                request("POST", ROBOT + "/grab", {}, timeout=20)
+                request("POST", ROBOT + "/grab", {}, timeout=30)
             except Exception as exc:
-                print(f"Claw did not close. {exc}", flush=True)
-            return
-        if horizontal == "left":
-            pulse("left")
+                say(f"Claw did not close. {exc}", **fields)
+                return f"Reached the cup, but the claw did not close: {exc}"
+            say("Got the cup.", **fields)
+            return "Got the cup."
+        if distance == "near":
+            # Close but off center: turn in place, do not creep into the cup.
+            pulse("spin_left" if horizontal == "left" else "spin_right", seconds=0.25, **fields)
+        elif horizontal == "left":
+            pulse("left", **fields)
         elif horizontal == "right":
-            pulse("right")
+            pulse("right", **fields)
         else:
-            pulse("forward")
-    print("Stopped after 8 looks.", flush=True)
-    stop()
+            seconds = CLOSE_SECONDS if height_ratio >= CLOSE_H else DRIVE_SECONDS
+            pulse("forward", seconds=seconds, **fields)
+    say(f"Stopped after {MAX_LOOKS} looks.")
+    return f"Stopped after {MAX_LOOKS} looks without reaching the cup."
+
+
+def grab_the_cup():
+    """The whole behavior. The tracks are stopped on every exit, including Ctrl+C."""
+    try:
+        return run_loop()
+    finally:
+        try:
+            stop()
+        except Exception as exc:
+            print(f"Could not send stop: {exc}", flush=True)
 
 
 def main():
@@ -210,8 +263,15 @@ def main():
     if sentence.lower().rstrip(".") != "grab the cup":
         print("Type: Grab the cup.")
         return 1
-    grab_the_cup()
-    return 0
+    try:
+        result = grab_the_cup()
+    except KeyboardInterrupt:
+        print("Stopped by hand.")
+        return 130
+    except Exception as exc:
+        print(f"Stopped: {exc}")
+        return 1
+    return 0 if result == "Got the cup." else 1
 
 
 if __name__ == "__main__":

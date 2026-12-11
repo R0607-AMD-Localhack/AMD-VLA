@@ -49,7 +49,7 @@ The cup is a light paper cup on a brown wooden floor. On the left-eye image:
 
 1. Convert to HSV. Keep pixels that are bright and low-saturation (white and light gray). Drop the top third of the frame so the ceiling and the laptop stay out.
 2. Take the largest remaining contour. Its bounding box is `(x, y, w, h)`.
-3. If that contour is smaller than about 2% of the eye, there is no cup.
+3. If that contour is smaller than about 0.3% of the eye (`MIN_AREA`), there is no cup. A 9 cm cup 1 m away is only about 0.6% of the eye, so a 2% cutoff would hide the cup until the robot is half a meter from it.
 4. From the box, code fills the three fields the drive table uses:
    - `horizontal`: center of the box compared with the eye width. Below 0.40 is left, above 0.60 is right, otherwise center.
    - `distance`: height of the box compared with the eye. `NEAR_H` defaults to 0.28 and `NEAR_BOTTOM` defaults to 0.55. A box is near when its height is at least `NEAR_H` and its bottom is below `NEAR_BOTTOM` of the eye.
@@ -126,7 +126,7 @@ That is the only phrase to rehearse. Voice is the same sentence later, if the ty
 
 Speeds sit just above the `0.5` dead zone. Below that the daemon treats the motor as stop, and a stall can burn a motor. Eight wheels are still two commands: left track, right track. Those speeds are the body of `POST /drive` on robot-drive. The laptop does not shell out to `agentic-robot`.
 
-Stop the loop after 8 looks, or when the claw has closed, or when anyone hits stop.
+Stop the loop after `MAX_LOOKS` (20) looks, or when the claw has closed, or when anyone hits stop. Eight looks of 0.6 s pulses is not enough to turn and cover a meter.
 
 **Where the sentence is typed.** GAIA on the HX 370, one tool named `grab_the_cup` that runs the loop above and prints those log lines. That is the screen. If GAIA is not calling the tool by 15:30, run the same loop from `python grab_cup.py` and type the sentence there. The robot behavior does not change.
 
