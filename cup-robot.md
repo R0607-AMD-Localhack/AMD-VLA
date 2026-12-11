@@ -14,7 +14,7 @@ From [robot-control](https://github.com/mischa-robots/robot-control) and [agenti
 
 - Jetson Nano on the back, Ubuntu, I2C, PCA9685
 - Eight wheels, four per side, geared into two tracks. `agentic-robot` drives Motor1 as the whole left track and Motor2 as the whole right track. Do not command eight motors. Speeds below `0.5` are forced to stop because this robot is heavy and a slow stall can burn a motor. Pulses will lurch. Keep them short.
-- Two eye cameras. `agentic-robot capture` writes one stereo JPEG. Use that one image. Do not build a new stereo pipeline.
+- Two eye cameras. The robot-drive Rust API serves each one as its own 640×360 JPEG at `/api/v1/camera/left` and `/right`. Use the left one. Do not build a new stereo pipeline.
 - The claw is a separate grey motor on the front. `drive` does not close it. Ask Mischa which channel or servo command he already uses, and wrap that as `grab()` and `open()`. Do not invent a new gripper mechanism.
 
 The demo sequence is fixed. Creep until the cup is centered and near, stop the tracks, then close the claw once. The model never chooses a wheel speed or a claw angle.
@@ -23,10 +23,10 @@ The demo sequence is fixed. Creep until the cup is centered and near, stop the t
 
 Two repos. The Jetson does not run a model. The laptop does not talk to I2C.
 
-**robot-drive** runs on the Jetson. Its Rust motor API owns all four motors on `127.0.0.1:8000`. The `agentic-robot` daemon is built with `--features camera`, so it keeps only the cameras and the dashboard on 8080. `python3 drive_server.py` listens on port 8081 and forwards clamped pulses to the motor API.
+**robot-drive** runs on the Jetson. Its Rust API (`--features pca9685,cameras`, port 8000) owns all four motors and both cameras. The `agentic-robot` daemon must not run, because it would hold the same sensors and motor board. `python3 drive_server.py` listens on port 8081, finds the cup in the camera JPEG, and forwards clamped pulses to the Rust API.
 
-- `GET /frame` returns the stereo JPEG.
-- `GET /look` uses the OpenCV already on the robot. It keeps the left eye, returns the box, the crop, and the eye with the rectangle drawn.
+- `GET /frame` returns the left camera JPEG.
+- `GET /look` uses the OpenCV already on the robot. It waits for a left camera frame taken after the last stop, returns the box, the crop, and the eye with the rectangle drawn.
 - `POST /drive` with `{"left", "right", "seconds"}` turns any speed under `0.5` into stop, pulses for at most one second, then stops.
 - `POST /stop` stops all four motors.
 - `POST /grab` closes the gripper motor (M3) for `GRIP_SECONDS` through the motor API. The laptop never reaches the motor API itself.
@@ -41,9 +41,9 @@ Do not turn off the link between the laptop and the Jetson. That link is the rob
 
 ## How the box is found
 
-`agentic-robot capture` saves one JPEG with the two eyes side by side. Each eye is 640×480, so the file is 1280×480. Cut the left half and throw the right half away. One eye, one cup. Sending the stereo pair to a model makes it see two cups.
+The robot-drive API serves each camera as its own 640×360 JPEG. Use the left one only. One eye, one cup. Sending the stereo pair to a model makes it see two cups.
 
-The box is computed in OpenCV on the Jetson, on that 640×480 image. OpenCV is already on the robot. Gemma does not emit pixel coordinates. A 2B vision model will invent them. `GET /look` returns the box, the crop, and the eye with the rectangle drawn.
+The box is computed in OpenCV on the Jetson, on that 640×360 image. OpenCV is already on the robot. Gemma does not emit pixel coordinates. A 2B vision model will invent them. `GET /look` returns the box, the crop, and the eye with the rectangle drawn.
 
 The cup is a light paper cup on a brown wooden floor. On the left-eye image:
 
@@ -88,7 +88,7 @@ The model does not pick PWM. The box does.
 
 Each cycle:
 
-1. Jetson saves one stereo frame, keeps the left eye, and returns the box.
+1. Jetson takes the left camera frame and returns the box.
 2. Gemma accepts or rejects the crop.
 3. Code maps the box to one short drive pulse, then the watchdog is refreshed:
 
@@ -144,7 +144,7 @@ Rehearse that exact layout twice. Do not invite the judges to rearrange the room
 
 ## Build
 
-- On the Jetson: daemon up, `capture` returns a JPEG, `GET /look` returns a box from the OpenCV already installed there, `GET /health` on 8081 reports the motor API ready, `/drive` and `/stop` work, the robot-drive page STOP is on a screen the judges can see. Speed cap at the lowest value that still moves the robot.
+- On the Jetson: the robot-drive Rust API up, `GET /api/v1/camera/left` returns a JPEG, `GET /look` returns a box from the OpenCV already installed there, `GET /health` on 8081 reports motors ready and a fresh camera frame, `/drive` and `/stop` work, the robot-drive page STOP is on a screen the judges can see. Speed cap at the lowest value that still moves the robot.
 - On the HX 370: `lemonade pull Gemma-4-E2B-it-GGUF`. One saved crop returns `{"cup": true}` or `{"cup": false}`.
 - Glue: robot-drive on the Jetson, `grab_cup.py` on the laptop. The script calls `http://localhost:13305/api/v1` (if that 404s, it tries `/v1`) and posts speeds to `ROBOT`. GAIA’s `grab_the_cup` wraps that script if the import is quick. The plain script is enough if GAIA fights you after 14:30.
 - One page: frame, the three fields, last command, a STOP that calls the motor API's stop.

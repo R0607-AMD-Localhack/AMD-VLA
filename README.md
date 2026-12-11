@@ -8,7 +8,7 @@ VLM (or VLA) on Lemonade with GUI over Gaia
 
 Source: https://rocm.blogs.amd.com/ecosystems-and-partners/rai-lemonade-agents/README.html
 
-The rehearsed sentence is `Grab the cup.` The robot already runs OpenCV: it crops the left eye and returns one box. This process asks Gemma-4-E2B-it on Lemonade whether that crop is a paper cup, and sends a short track pulse to [robot-drive](https://github.com/R0607-AMD-Localhack/robot-drive).
+The rehearsed sentence is `Grab the cup.` The robot already runs OpenCV: it takes the left camera image and returns one box. This process asks Gemma-4-E2B-it on Lemonade whether that crop is a paper cup, and sends a short track pulse to [robot-drive](https://github.com/R0607-AMD-Localhack/robot-drive).
 
 The model does not choose a wheel speed. Gemma only answers `{"cup": true}` or `{"cup": false}`.
 
