@@ -23,13 +23,13 @@ The demo sequence is fixed. Creep until the cup is centered and near, stop the t
 
 Two repos. The Jetson does not run a model. The laptop does not talk to I2C.
 
-**robot-drive** runs on the Jetson, beside the `agentic-robot` daemon. `python3 drive_server.py` listens on port 8081. The daemon dashboard stays on 8080.
+**robot-drive** runs on the Jetson. Its Rust motor API owns all four motors on `127.0.0.1:8000`. The `agentic-robot` daemon is built with `--features camera`, so it keeps only the cameras and the dashboard on 8080. `python3 drive_server.py` listens on port 8081 and forwards clamped pulses to the motor API.
 
 - `GET /frame` returns the stereo JPEG.
 - `GET /look` uses the OpenCV already on the robot. It keeps the left eye, returns the box, the crop, and the eye with the rectangle drawn.
 - `POST /drive` with `{"left", "right", "seconds"}` turns any speed under `0.5` into stop, pulses for at most one second, then stops.
-- `POST /stop` stops the tracks.
-- `POST /grab` runs the shell command in `CLAW_CLOSE_CMD`. If that variable is empty, it refuses. The laptop cannot send its own shell command.
+- `POST /stop` stops all four motors.
+- `POST /grab` closes the gripper motor (M3) for `GRIP_SECONDS` through the motor API. The laptop never reaches the motor API itself.
 
 **AMD-VLA** runs on the HX 370. `python3 grab_cup.py` calls `/look`, asks Gemma whether the crop is a cup, and posts one pulse. It does not install OpenCV. `ROBOT` defaults to `http://jetson:8081`. GAIA’s `grab_the_cup` tool calls that same function.
 
@@ -114,17 +114,17 @@ That is the only phrase to rehearse. Voice is the same sentence later, if the ty
 
 1. `GET /look` on robot-drive. The Jetson already cropped the left eye and drew the box.
 2. Gemma-4-E2B-it sees only the crop and answers `cup: true` or `cup: false`.
-3. Code writes one log line and one motor pulse, then stops the tracks before the next look. The 5-second watchdog is the safety net if a pulse is left running.
+3. Code writes one log line and one motor pulse, then stops the tracks before the next look. Each motor API command lasts 500 ms, so a pulse left running stops on its own.
 
-| JSON | Log line the GUI shows | Command, then `stop` after 0.6 s |
+| JSON | Log line the GUI shows | `POST /drive` body (`seconds` 0.6), then `stop` |
 | --- | --- | --- |
-| not visible | I do not see the cup. Turning. | `agentic-robot drive -0.6 0.6` |
-| left | The cup is left. Turning left. | `agentic-robot drive 0.55 0.7` |
-| right | The cup is right. Turning right. | `agentic-robot drive 0.7 0.55` |
-| center, far | The cup is ahead. Driving forward. | `agentic-robot drive 0.6 0.6` |
-| center, near or here | The cup is in reach. Stopping. Closing the claw. | `agentic-robot stop`, then Mischa’s claw close once |
+| not visible | I do not see the cup. Turning. | `{"left": -0.6, "right": 0.6}` |
+| left | The cup is left. Turning left. | `{"left": 0.55, "right": 0.7}` |
+| right | The cup is right. Turning right. | `{"left": 0.7, "right": 0.55}` |
+| center, far | The cup is ahead. Driving forward. | `{"left": 0.6, "right": 0.6}` |
+| center, near or here | The cup is in reach. Stopping. Closing the claw. | `POST /stop`, then `POST /grab` |
 
-Speeds sit just above the `0.5` dead zone. Below that the daemon treats the motor as stop, and a stall can burn a motor. Eight wheels are still two commands: left track, right track. Those speeds are the body of `POST /drive` on robot-drive. The laptop does not shell out to `agentic-robot`.
+Speeds sit just above the `0.5` dead zone. Below that robot-drive sends stop, because a stall can burn a motor. Eight wheels are still two commands: left track, right track. robot-drive re-sends them to the motor API every 0.1 s for the pulse, with `arm` and `gripper` at 0.
 
 Stop the loop after `MAX_LOOKS` (20) looks, or when the claw has closed, or when anyone hits stop. Eight looks of 0.6 s pulses is not enough to turn and cover a meter.
 
@@ -144,10 +144,10 @@ Rehearse that exact layout twice. Do not invite the judges to rearrange the room
 
 ## Build
 
-- On the Jetson: daemon up, `capture` returns a JPEG, `GET /look` returns a box from the OpenCV already installed there, `drive` and `stop` work, dashboard STOP is on a screen the judges can see. Speed cap at the lowest value that still moves the robot.
+- On the Jetson: daemon up, `capture` returns a JPEG, `GET /look` returns a box from the OpenCV already installed there, `GET /health` on 8081 reports the motor API ready, `/drive` and `/stop` work, the robot-drive page STOP is on a screen the judges can see. Speed cap at the lowest value that still moves the robot.
 - On the HX 370: `lemonade pull Gemma-4-E2B-it-GGUF`. One saved crop returns `{"cup": true}` or `{"cup": false}`.
 - Glue: robot-drive on the Jetson, `grab_cup.py` on the laptop. The script calls `http://localhost:13305/api/v1` (if that 404s, it tries `/v1`) and posts speeds to `ROBOT`. GAIA’s `grab_the_cup` wraps that script if the import is quick. The plain script is enough if GAIA fights you after 14:30.
-- One page: frame, the three fields, last command, a STOP that calls `agentic-robot stop`.
+- One page: frame, the three fields, last command, a STOP that calls the motor API's stop.
 
 Fake cups in software are useless. The only test is the real cup on the real floor.
 

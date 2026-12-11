@@ -28,7 +28,7 @@ python3 grab_cup.py --reach
 
 That prints `NEAR_H` and `NEAR_BOTTOM`. Export them, along with `LEFT_X` and `RIGHT_X` if the lane needs different side cutoffs, before the grab run. A confirmed cup also prints center, height, and bottom.
 
-The claw closes through `POST /grab`, which runs `CLAW_CLOSE_CMD` on the Jetson. Set it there before the grab run, or the robot stops at the cup and reports that the claw did not close.
+The claw closes through `POST /grab`, which runs the gripper motor through robot-drive's Rust motor API. Check `GET /health` on port 8081 before the grab run. If the motor API is down, the robot stops at the cup and reports that the claw did not close.
 
 GAIA tool, once the typed run already grabs the cup:
 
