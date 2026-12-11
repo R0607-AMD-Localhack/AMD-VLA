@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Type "Grab the cup." Crop the left eye, confirm the crop, pulse the tracks.
+"""Type "Grab the cup." Confirm the crop from the robot, then pulse the tracks.
 
-Runs on the HX 370. robot-drive on the Jetson owns the motors and the cameras.
+Runs on the HX 370. robot-drive on the Jetson owns the cameras, the OpenCV box, and the motors.
 """
 
 import base64
@@ -16,9 +16,6 @@ LEMONADE = os.environ.get("LEMONADE", "http://127.0.0.1:13305/api/v1").rstrip("/
 MODEL = os.environ.get("LEMONADE_MODEL", "Gemma-4-E2B-it-GGUF")
 MAX_LOOKS = int(os.environ.get("MAX_LOOKS", "8"))
 
-HSV_LO = (0, 0, 170)
-HSV_HI = (180, 60, 255)
-MIN_AREA = 0.02
 LEFT_X = 0.40
 RIGHT_X = 0.60
 NEAR_H = 0.28
@@ -61,64 +58,6 @@ def classify(box, eye_h, eye_w):
     return horizontal, distance
 
 
-def left_eye(jpeg):
-    import cv2
-    import numpy as np
-
-    image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise RuntimeError("frame was not a jpeg")
-    height, width = image.shape[:2]
-    if width >= height * 2:
-        return image[:, : width // 2]
-    return image
-
-
-def find_box(eye):
-    import cv2
-
-    hsv = cv2.cvtColor(eye, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, HSV_LO, HSV_HI)
-    mask[: eye.shape[0] // 3, :] = 0
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        return None
-    contour = max(contours, key=cv2.contourArea)
-    if cv2.contourArea(contour) < MIN_AREA * eye.shape[0] * eye.shape[1]:
-        return None
-    return cv2.boundingRect(contour)
-
-
-def crop_box(eye, box, margin=12):
-    x, y, w, h = box
-    height, width = eye.shape[:2]
-    x0 = max(0, x - margin)
-    y0 = max(0, y - margin)
-    x1 = min(width, x + w + margin)
-    y1 = min(height, y + h + margin)
-    return eye[y0:y1, x0:x1]
-
-
-def save_eye(eye, box):
-    import cv2
-
-    view = eye.copy()
-    if box is not None:
-        x, y, w, h = box
-        cv2.rectangle(view, (x, y), (x + w, y + h), (0, 220, 0), 2)
-        cv2.circle(view, (x + w // 2, y + h // 2), 4, (0, 220, 0), -1)
-    cv2.imwrite("last_eye.jpg", view)
-
-
-def jpeg_bytes(image):
-    import cv2
-
-    ok, encoded = cv2.imencode(".jpg", image)
-    if not ok:
-        raise RuntimeError("could not encode the crop")
-    return encoded.tobytes()
-
-
 def lemonade_bases():
     bases = [LEMONADE]
     if LEMONADE.endswith("/api/v1"):
@@ -128,8 +67,7 @@ def lemonade_bases():
     return bases
 
 
-def lemonade_chat(image):
-    encoded = base64.b64encode(jpeg_bytes(image)).decode()
+def lemonade_chat(crop_b64):
     payload = {
         "model": MODEL,
         "temperature": 0,
@@ -145,7 +83,7 @@ def lemonade_chat(image):
                     },
                     {
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                        "image_url": {"url": f"data:image/jpeg;base64,{crop_b64}"},
                     },
                 ],
             }
@@ -194,14 +132,15 @@ def stop():
 
 def grab_the_cup():
     for _ in range(MAX_LOOKS):
-        eye = left_eye(request("GET", ROBOT + "/frame", timeout=20))
-        box = find_box(eye)
-        save_eye(eye, box)
-        if box is None:
+        look = json.loads(request("GET", ROBOT + "/look", timeout=20))
+        if look.get("frame"):
+            open("last_eye.jpg", "wb").write(base64.b64decode(look["frame"]))
+        box = look.get("box")
+        if not box or not look.get("crop"):
             pulse("none")
             continue
         try:
-            is_cup = cup_from_response(lemonade_chat(crop_box(eye, box)))
+            is_cup = cup_from_response(lemonade_chat(look["crop"]))
         except Exception as exc:
             print(f"Lemonade did not answer. Stopping. {exc}", flush=True)
             stop()
@@ -209,7 +148,7 @@ def grab_the_cup():
         if not is_cup:
             pulse("none")
             continue
-        horizontal, distance = classify(box, eye.shape[0], eye.shape[1])
+        horizontal, distance = classify(box, look["height"], look["width"])
         if horizontal == "center" and distance == "near":
             print("The cup is in reach. Stopping. Closing the claw.", flush=True)
             stop()

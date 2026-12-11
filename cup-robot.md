@@ -2,7 +2,7 @@
 
 Stage line: “The laptop sees the cup. The robot drives to it. Nothing goes to the cloud.”
 
-The teammate is [mischa-robots](https://github.com/mischa-robots). The body is the tracked robot in the room: two cameras as eyes, a front claw, and eight wheels, four on each caterpillar track. The brain is AMD-VLA on the Ryzen AI 9 HX 370: Gemma-4-E2B-it through Lemonade, one GAIA tool named `grab_the_cup`. The body API is robot-drive on the Jetson.
+The teammate is [mischa-robots](https://github.com/mischa-robots). The body is the tracked robot in the room: two cameras as eyes, a front claw, and eight wheels, four on each caterpillar track. The brain is AMD-VLA on the Ryzen AI 9 HX 370: `Gemma-4-E2B-it-GGUF` through Lemonade, one GAIA tool named `grab_the_cup`. The body API is robot-drive on the Jetson.
 
 About four hours are left. One behavior, rehearsed on a clear floor.
 
@@ -26,15 +26,16 @@ Two repos. The Jetson does not run a model. The laptop does not talk to I2C.
 **robot-drive** runs on the Jetson, beside the `agentic-robot` daemon. `python3 drive_server.py` listens on port 8081. The daemon dashboard stays on 8080.
 
 - `GET /frame` returns the stereo JPEG.
+- `GET /look` uses the OpenCV already on the robot. It keeps the left eye, returns the box, the crop, and the eye with the rectangle drawn.
 - `POST /drive` with `{"left", "right", "seconds"}` turns any speed under `0.5` into stop, pulses for at most one second, then stops.
 - `POST /stop` stops the tracks.
 - `POST /grab` runs the shell command in `CLAW_CLOSE_CMD`. If that variable is empty, it refuses. The laptop cannot send its own shell command.
 
-**AMD-VLA** runs on the HX 370. `python3 grab_cup.py` fetches `/frame`, keeps the left eye, finds the box, asks Gemma whether the crop is a cup, and posts one pulse. `ROBOT` defaults to `http://jetson:8081`. GAIA’s `grab_the_cup` tool calls that same function.
+**AMD-VLA** runs on the HX 370. `python3 grab_cup.py` calls `/look`, asks Gemma whether the crop is a cup, and posts one pulse. It does not install OpenCV. `ROBOT` defaults to `http://jetson:8081`. GAIA’s `grab_the_cup` tool calls that same function.
 
 ## Why this can win
 
-Every other team will show a chatbot. A robot that rolls up to a cup in the room is the demo. The AMD half is still real: the picture is classified on the HX 370, the tool call is local, and the Jetson only receives motor numbers.
+Every other team will show a chatbot. A robot that rolls up to a cup in the room is the demo. The AMD half is still real: the picture is classified on the HX 370, the tool call is local, and the Jetson finds the box with its own OpenCV and then receives motor numbers.
 
 Do not turn off the link between the laptop and the Jetson. That link is the robot. Turn off internet, or show Lemonade bound to `127.0.0.1`, and say the frame never left the room.
 
@@ -42,7 +43,7 @@ Do not turn off the link between the laptop and the Jetson. That link is the rob
 
 `agentic-robot capture` saves one JPEG with the two eyes side by side. Each eye is 640×480, so the file is 1280×480. Cut the left half and throw the right half away. One eye, one cup. Sending the stereo pair to a model makes it see two cups.
 
-The box is computed in OpenCV on that 640×480 image. Gemma does not emit pixel coordinates. A 2B vision model will invent them.
+The box is computed in OpenCV on the Jetson, on that 640×480 image. OpenCV is already on the robot. Gemma does not emit pixel coordinates. A 2B vision model will invent them. `GET /look` returns the box, the crop, and the eye with the rectangle drawn.
 
 The cup is a light paper cup on a brown wooden floor. On the left-eye image:
 
@@ -54,9 +55,32 @@ The cup is a light paper cup on a brown wooden floor. On the left-eye image:
    - `distance`: height of the box compared with 480. Under about 0.18 is far. Over about 0.28, and the bottom of the box in the lower part of the eye, is near. Overwrite those two cutoffs once, from a photo taken with the cup sitting where the claw can reach it.
 5. Draw that rectangle on the eye image in the GUI, with the center marked. That picture is what the judges see.
 
-Lemonade still has a job. Crop the box with a little margin and ask Gemma-4-E2B-it one question: is this a paper cup? JSON `{"cup": true}` or `{"cup": false}`. A false answer means the blob was a highlight or a cable, so the loop treats the frame as “no cup” and turns. The model confirms the object. The pixels decide where it is.
+Lemonade still has a job. The Jetson already cropped the box. Gemma sees that crop and answers one question.
 
 If the first real frame shows the white threshold grabbing the whole floor, photograph the empty floor, subtract it, and keep the bright difference. Do not switch to a downloaded detector.
+
+## The model
+
+The call is one typed decision. The crop goes in. The only answers are `{"cup": true}` and `{"cup": false}`. A false answer means the blob was a highlight or a cable, so the loop treats the frame as “no cup” and turns. Code drives. A paragraph does nothing here.
+
+That is the same shape as Jev, TypeSafe’s decision model: state in, a choice you already wrote down out. Jev’s weights are not published, and the API leaves the laptop, so the demo does not call it. The open vision copies are QwenJev, which sits on Qwen3.5-4B, and jev-visual, which scores Qwen3.5-0.8B on Apple Silicon with MLX. The HX 370 cannot run that MLX server. Laya, kev, and Julia decide on text.
+
+Pull one Lemonade vision model:
+
+```bash
+lemonade pull Gemma-4-E2B-it-GGUF
+```
+
+On the current catalog that id is 4.09 GB, recipe `llamacpp`, tagged vision. `grab_cup.py` already sends it as `LEMONADE_MODEL`. `Gemma-4-E2B-it-NPU` and `Gemma-4-E4B-it-NPU` are different packages: chat only, recipe `ryzenai-llm`, 15 GB and 21 GB. They cannot see the crop.
+
+Load one model. If the first real crop fails, pull a replacement and set `LEMONADE_MODEL` to the new id.
+
+| What went wrong | Pull | Size |
+| --- | --- | --- |
+| Gemma is slow, or the download is not finished | `MiniCPM-V-4.6-GGUF` | 1.64 GB |
+| Gemma says the cup is not a cup | `Qwen3.5-4B-GGUF` | 3.58 GB |
+
+`Qwen3.5-4B-GGUF` is also the model behind QwenJev, so that row is the open vision decision model running through the Lemonade call we already have. Moondream 3 and the Phi-4 ONNX benchmark in RyzenAI-SW are not that call. A 23 GB or 37 GB model does not draw a better box. OpenCV already did.
 
 ## Control law
 
@@ -64,8 +88,8 @@ The model does not pick PWM. The box does.
 
 Each cycle:
 
-1. Jetson saves one stereo frame. Laptop keeps the left eye.
-2. OpenCV returns the box, or nothing. Gemma accepts or rejects the crop.
+1. Jetson saves one stereo frame, keeps the left eye, and returns the box.
+2. Gemma accepts or rejects the crop.
 3. Code maps the box to one short drive pulse, then the watchdog is refreshed:
 
 | Seeing | Command |
@@ -76,7 +100,7 @@ Each cycle:
 | center and far | both sides forward, slow |
 | center and near, or here | stop both tracks, then `grab()` once |
 
-Clamp every command. One second of motion, then look again. If the model call is slow, the 5-second watchdog stopping the robot is a feature. Gemma only sees the crop, so the call stays small. Keep **Gemma-4-E2B-it**. Do not pull a 23 GB or 37 GB model to draw a better box.
+Clamp every command. One second of motion, then look again. If the model call is slow, the 5-second watchdog stopping the robot is a feature. Gemma only sees the crop, so the call stays small.
 
 ## How one run works
 
@@ -88,8 +112,8 @@ That is the only phrase to rehearse. Voice is the same sentence later, if the ty
 
 **What the laptop does after the sentence:**
 
-1. `GET /frame` on robot-drive. Keep the left 640×480.
-2. OpenCV draws one box, or finds nothing. Gemma-4-E2B-it sees only the crop and answers `cup: true` or `cup: false`.
+1. `GET /look` on robot-drive. The Jetson already cropped the left eye and drew the box.
+2. Gemma-4-E2B-it sees only the crop and answers `cup: true` or `cup: false`.
 3. Code writes one log line and one motor pulse, then stops the tracks before the next look. The 5-second watchdog is the safety net if a pulse is left running.
 
 | JSON | Log line the GUI shows | Command, then `stop` after 0.6 s |
@@ -120,8 +144,8 @@ Rehearse that exact layout twice. Do not invite the judges to rearrange the room
 
 ## Build
 
-- On the Jetson: daemon up, `capture` returns a JPEG, `drive` and `stop` work, dashboard STOP is on a screen the judges can see. Speed cap at the lowest value that still moves the robot.
-- On the HX 370: Lemonade plus Gemma-4-E2B-it. One saved photo of the cup returns the JSON.
+- On the Jetson: daemon up, `capture` returns a JPEG, `GET /look` returns a box from the OpenCV already installed there, `drive` and `stop` work, dashboard STOP is on a screen the judges can see. Speed cap at the lowest value that still moves the robot.
+- On the HX 370: `lemonade pull Gemma-4-E2B-it-GGUF`. One saved crop returns `{"cup": true}` or `{"cup": false}`.
 - Glue: robot-drive on the Jetson, `grab_cup.py` on the laptop. The script calls `http://localhost:13305/api/v1` (if that 404s, it tries `/v1`) and posts speeds to `ROBOT`. GAIA’s `grab_the_cup` wraps that script if the import is quick. The plain script is enough if GAIA fights you after 14:30.
 - One page: frame, the three fields, last command, a STOP that calls `agentic-robot stop`.
 
@@ -129,7 +153,7 @@ Fake cups in software are useless. The only test is the real cup on the real flo
 
 ## Clock
 
-- **Until 14:30.** Daemon up. `capture`, `drive 0.6 0.6`, and `stop` work over SSH from the laptop. Lemonade returns JSON for one photo of this cup. Mischa writes down the exact claw-close command.
+- **Until 14:30.** Daemon up. `capture`, `drive 0.6 0.6`, and `stop` work over SSH from the laptop. `Gemma-4-E2B-it-GGUF` returns JSON for one crop of this cup. Mischa writes down the exact claw-close command.
 - **14:30–15:30.** `drive_server.py` on the Jetson, `grab_cup.py` on the laptop, real cup. No GAIA and no voice yet.
 - **15:30–16:15.** Wrap that script as the GAIA tool `grab_the_cup`. Add the claw close. Type `Grab the cup.`
 - **16:15.** Freeze. Two rehearsals of that sentence. Voice only if both rehearsals grabbed the cup.

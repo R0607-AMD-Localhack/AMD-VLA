@@ -1,1 +1,2 @@
-opencv-python-headless
+# The laptop uses the Python standard library.
+# OpenCV is already on the robot and runs inside robot-drive.
