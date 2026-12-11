@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AMD VLA · Robot console</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #151717;
+        --panel: #1d2020;
+        --line: #393e3d;
+        --muted: #a9b0ab;
+        --ink: #eeeee9;
+        --accent: #ffa877;
+        --mono: "IBM Plex Mono", ui-monospace, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.5 "Inter",
+          system-ui,
+          sans-serif;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        padding: 16px max(5vw, 24px);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      header b {
+        font: 700 14px var(--mono);
+        letter-spacing: 0.08em;
+      }
+      header b:before {
+        content: "";
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        background: var(--accent);
+        margin-right: 10px;
+      }
+      header span {
+        margin-left: auto;
+        color: var(--muted);
+        font: 12px var(--mono);
+      }
+      main {
+        max-width: 1450px;
+        margin: auto;
+        padding: 28px 5vw 60px;
+      }
+      h1 {
+        font-size: clamp(28px, 4vw, 48px);
+        font-weight: 550;
+        letter-spacing: -0.05em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 0;
+        font-weight: 600;
+      }
+      .heading,
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .status {
+        border: 1px solid #57605b;
+        border-radius: 20px;
+        padding: 4px 13px;
+        font: 13px var(--mono);
+        color: #bfddbf;
+      }
+      form {
+        margin: 22px 0 24px;
+      }
+      label,
+      .label,
+      th {
+        font: 11px var(--mono);
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        color: var(--muted);
+      }
+      label {
+        display: block;
+        margin-bottom: 8px;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+      }
+      input,
+      button,
+      select {
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 9px 13px;
+        color: var(--ink);
+        background: var(--panel);
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button[type="submit"] {
+        background: var(--accent);
+        color: #211a15;
+        font-weight: 650;
+      }
+      button:disabled,
+      select:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      #stop {
+        color: #ffb6a4;
+      }
+      #error {
+        color: #ffb6a4;
+      }
+      #error:empty {
+        display: none;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.55fr 1fr;
+        gap: 16px;
+      }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .bar {
+        min-height: 54px;
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      select {
+        font: 12px var(--mono);
+        padding: 5px 8px;
+      }
+      .view {
+        aspect-ratio: 16/9;
+        display: grid;
+        place-items: center;
+        background-color: #101313;
+        background-image:
+          linear-gradient(#1b201e 1px, transparent 1px),
+          linear-gradient(90deg, #1b201e 1px, transparent 1px);
+        background-size: 32px 32px;
+      }
+      .view img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        min-height: 0;
+      }
+      .view span {
+        font: 13px var(--mono);
+        color: var(--muted);
+        background: #101313;
+        padding: 8px;
+      }
+      .body {
+        padding: 18px;
+      }
+      .body p {
+        margin: 6px 0 22px;
+      }
+      .body pre {
+        margin: 6px 0 18px;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 13px/1.5 var(--mono);
+        color: #f5c2a4;
+      }
+      #timeline {
+        margin-top: 16px;
+      }
+      .scroll {
+        max-height: 430px;
+        overflow: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font: 13px var(--mono);
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 9px 16px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      td:first-child {
+        color: var(--muted);
+      }
+      td:last-child {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #empty {
+        padding: 0 18px;
+        color: var(--muted);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 780px) {
+        main {
+          padding: 20px 14px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .controls {
+          flex-wrap: wrap;
+        }
+        .controls input {
+          flex-basis: 100%;
+        }
+        td,
+        th {
+          padding: 7px;
+        }
+        .heading {
+          align-items: flex-start;
+        }
+        header span {
+          overflow-wrap: anywhere;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header><b>AMD / VLA</b><span id="model"></span></header>
+    <main>
+      <div class="heading">
+        <h1>Robot console</h1>
+        <span class="status" id="status" role="status">Connecting</span>
+      </div>
+      <form>
+        <label for="task">Operator task</label>
+        <div class="controls">
+          <input
+            id="task"
+            required
+            maxlength="1024"
+            value="Grab the cup."
+          /><button type="submit" id="start" disabled>Start run</button
+          ><button type="button" id="stop" disabled>Stop run</button>
+        </div>
+        <p role="alert" id="error"></p>
+      </form>
+      <div class="grid">
+        <section class="panel">
+          <div class="bar">
+            <h2>Camera frame</h2>
+            <select id="step" aria-label="Inspect frame">
+              <option value="">Latest frame</option>
+            </select>
+          </div>
+          <div class="view">
+            <span id="waiting">Waiting for first capture</span
+            ><img
+              hidden
+              id="image"
+              alt="Camera input sent to the vision model"
+            />
+          </div>
+        </section>
+        <section class="panel">
+          <div class="bar">
+            <h2>Model decision</h2>
+            <span class="label" id="stepLabel"></span>
+          </div>
+          <div class="body">
+            <div class="label">Scene observation</div>
+            <p id="observation">Awaiting inference</p>
+            <div class="label">Model command</div>
+            <pre id="command">—</pre>
+            <div class="label">Robot response</div>
+            <pre id="reply">—</pre>
+          </div>
+        </section>
+      </div>
+      <section class="panel" id="timeline">
+        <div class="bar">
+          <h2>Run timeline</h2>
+          <span id="count" class="label"></span>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Step</th>
+                <th>Event</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="events"></tbody>
+          </table>
+          <p id="empty">Events appear when a run starts.</p>
+        </div>
+      </section>
+    </main>
+    <script>
+      const el = (id) => document.getElementById(id);
+      let runId = -1,
+        shown = 0,
+        snapshot = null,
+        busy = false,
+        refreshId = 0;
+      const format = (v) => (typeof v === "string" ? v : JSON.stringify(v));
+      function inspect() {
+        const s = snapshot,
+          step = Number(el("step").value) || s.frames;
+        const events = s.events.filter((e) => e.step === step);
+        const detail = (stage) => events.find((e) => e.stage === stage)?.detail;
+        el("stepLabel").textContent = step
+          ? "Step " + step + " / " + s.max_steps
+          : "";
+        el("observation").textContent =
+          detail("Observation") ||
+          detail("Error") ||
+          (s.active || !s.id ? "Awaiting inference" : s.status);
+        for (const [id, stage] of [
+          ["command", "Selected command"],
+          ["reply", "Robot reply"],
+        ]) {
+          const value = detail(stage);
+          el(id).textContent = value ? JSON.stringify(value, null, 2) : "—";
+        }
+        el("image").hidden = !step;
+        el("waiting").hidden = !!step;
+        if (step) {
+          const url = "/api/frames/" + s.id + "/" + step;
+          if (el("image").getAttribute("src") !== url) el("image").src = url;
+        }
+      }
+      function render(s) {
+        snapshot = s;
+        if (runId !== s.id) {
+          runId = s.id;
+          shown = 0;
+          el("events").replaceChildren();
+          el("step").length = 1;
+          if (s.task) el("task").value = s.task;
+        }
+        while (el("step").length <= s.frames) {
+          const n = el("step").length;
+          el("step").add(new Option("Step " + n, n));
+        }
+        el("model").textContent = s.model;
+        el("status").textContent = s.status;
+        el("start").disabled = busy || s.active;
+        el("stop").disabled = busy || !s.active;
+        el("task").disabled = s.active;
+        for (const e of s.events.slice(shown)) {
+          const row = document.createElement("tr");
+          for (const v of [
+            new Date(e.time).toLocaleTimeString(),
+            e.step || "—",
+            e.stage,
+            format(e.detail),
+          ]) {
+            const cell = row.insertCell();
+            cell.textContent = v;
+          }
+          el("events").prepend(row);
+        }
+        shown = s.events.length;
+        el("count").textContent = shown + " events";
+        el("empty").hidden = shown > 0;
+        inspect();
+      }
+      async function refresh() {
+        const id = ++refreshId;
+        try {
+          const r = await fetch("/api/state", { cache: "no-store" });
+          if (!r.ok) throw Error();
+          const state = await r.json();
+          if (id === refreshId) render(state);
+        } catch {
+          if (id !== refreshId) return;
+          el("status").textContent = "Disconnected";
+          el("start").disabled = true;
+        }
+      }
+      async function control(path, payload) {
+        busy = true;
+        el("start").disabled = true;
+        el("stop").disabled = true;
+        el("error").textContent = "";
+        try {
+          const r = await fetch("/api/" + path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!r.ok) throw Error(await r.text());
+        } catch (e) {
+          el("error").textContent = e.message;
+        } finally {
+          busy = false;
+          await refresh();
+        }
+      }
+      el("step").onchange = inspect;
+      document.querySelector("form").onsubmit = (e) => {
+        e.preventDefault();
+        control("start", { task: el("task").value });
+      };
+      el("stop").onclick = () => control("stop", {});
+      (async function poll() {
+        await refresh();
+        setTimeout(poll, 500);
+      })();
+    </script>
+  </body>
+</html>
