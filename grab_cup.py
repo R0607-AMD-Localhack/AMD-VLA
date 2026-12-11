@@ -20,6 +20,9 @@ LEFT_X = float(os.environ.get("LEFT_X", "0.40"))
 RIGHT_X = float(os.environ.get("RIGHT_X", "0.60"))
 NEAR_H = float(os.environ.get("NEAR_H", "0.28"))
 NEAR_BOTTOM = float(os.environ.get("NEAR_BOTTOM", "0.55"))
+# A box touching the bottom of the image is a cup under the camera, in front of the claw.
+# Its bottom is cut off, so its height shrinks as the robot gets closer: never read it as far.
+EDGE_BOTTOM = float(os.environ.get("EDGE_BOTTOM", "0.97"))
 # Seconds per pulse. Spins are shorter so the cup does not slide out of view; the last
 # approach pulses are shorter so the claw does not push the cup away.
 DRIVE_SECONDS = float(os.environ.get("DRIVE_SECONDS", "0.6"))
@@ -61,7 +64,9 @@ def classify(box, eye_h, eye_w):
     else:
         horizontal = "center"
     bottom = y + h
-    if h / eye_h >= NEAR_H and bottom > NEAR_BOTTOM * eye_h:
+    if bottom >= EDGE_BOTTOM * eye_h:
+        distance = "near"  # clipped by the image edge: as close as the camera can see
+    elif h / eye_h >= NEAR_H and bottom > NEAR_BOTTOM * eye_h:
         distance = "near"
     else:
         distance = "far"
