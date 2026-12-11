@@ -23,6 +23,8 @@ NEAR_BOTTOM = float(os.environ.get("NEAR_BOTTOM", "0.55"))
 # A box touching the bottom of the image is a cup under the camera, in front of the claw.
 # Its bottom is cut off, so its height shrinks as the robot gets closer: never read it as far.
 EDGE_BOTTOM = float(os.environ.get("EDGE_BOTTOM", "0.97"))
+# A centered cup this low that disappears on the next look went under the camera: grab it.
+VANISH_BOTTOM = float(os.environ.get("VANISH_BOTTOM", "0.85"))
 # Seconds per pulse. Spins are shorter so the cup does not slide out of view; the last
 # approach pulses are shorter so the claw does not push the cup away.
 DRIVE_SECONDS = float(os.environ.get("DRIVE_SECONDS", "0.6"))
@@ -199,21 +201,38 @@ def lost_pulse(last_side):
         pulse("none", cup=False)
 
 
+def grab(**fields):
+    stop()
+    say("The cup is in reach. Stopping. Closing the claw.", **fields)
+    try:
+        request("POST", ROBOT + "/grab", {}, timeout=30)
+    except Exception as exc:
+        say(f"Claw did not close. {exc}", **fields)
+        return f"Reached the cup, but the claw did not close: {exc}"
+    say("Got the cup.", **fields)
+    return "Got the cup."
+
+
 def run_loop():
     last_side = None  # where the cup was last confirmed, to turn back toward it
+    # True when the last confirmed cup was centered and low in the image. If it then
+    # vanishes, the forward pulse carried it below the camera, in front of the claw.
+    under_claw = False
     for _ in range(MAX_LOOKS):
         look = json.loads(request("GET", ROBOT + "/look", timeout=20))
         save_frame(look)
         box = look.get("box")
-        if not box or not look.get("crop"):
-            lost_pulse(last_side)
-            continue
-        try:
-            is_cup = cup_from_response(lemonade_chat(look["crop"]))
-        except Exception as exc:
-            say(f"Lemonade did not answer. Stopping. {exc}")
-            return "Stopped: Lemonade did not answer."
+        is_cup = False
+        if box and look.get("crop"):
+            try:
+                is_cup = cup_from_response(lemonade_chat(look["crop"]))
+            except Exception as exc:
+                say(f"Lemonade did not answer. Stopping. {exc}")
+                return "Stopped: Lemonade did not answer."
         if not is_cup:
+            if under_claw:
+                say("The cup went below the camera, in front of the claw.", cup=False)
+                return grab(cup=True, horizontal="center", distance="near")
             lost_pulse(last_side)
             continue
         center, height_ratio, bottom_ratio = box_ratios(box, look["height"], look["width"])
@@ -224,16 +243,9 @@ def run_loop():
         horizontal, distance = classify(box, look["height"], look["width"])
         fields = {"cup": True, "horizontal": horizontal, "distance": distance}
         last_side = horizontal if horizontal != "center" else last_side
+        under_claw = horizontal == "center" and bottom_ratio >= VANISH_BOTTOM
         if horizontal == "center" and distance == "near":
-            stop()
-            say("The cup is in reach. Stopping. Closing the claw.", **fields)
-            try:
-                request("POST", ROBOT + "/grab", {}, timeout=30)
-            except Exception as exc:
-                say(f"Claw did not close. {exc}", **fields)
-                return f"Reached the cup, but the claw did not close: {exc}"
-            say("Got the cup.", **fields)
-            return "Got the cup."
+            return grab(**fields)
         if distance == "near":
             # Close but off center: turn in place, do not creep into the cup.
             pulse("spin_left" if horizontal == "left" else "spin_right", seconds=0.25, **fields)
