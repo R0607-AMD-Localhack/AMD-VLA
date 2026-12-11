@@ -16,7 +16,9 @@ The model does not choose a wheel speed. Gemma only answers `{"cup": true}` or `
 ROBOT=http://192.168.x.x:8081 python3 grab_cup.py "Grab the cup."
 ```
 
-`ROBOT` defaults to `http://jetson:8081`. `LEMONADE` defaults to `http://127.0.0.1:13305/api/v1` (the script tries `/v1` if that 404s). `LEMONADE_MODEL` defaults to `Gemma-4-E2B-it-GGUF`. Each look writes `last_eye.jpg` with the box drawn on it. The loop stops after 8 looks, after the claw closes, or when Lemonade does not answer.
+`ROBOT` defaults to `http://jetson:8081`. `LEMONADE` defaults to `http://127.0.0.1:13305/api/v1` (the script tries `/v1` if that 404s). `LEMONADE_MODEL` defaults to `Gemma-4-E2B-it-GGUF`. Each look writes `last_eye.jpg` with the box drawn on it and posts its log line to the robot page (`http://<jetson>:8081/`). The loop stops after `MAX_LOOKS` (20) looks, after the claw closes, when Lemonade does not answer, or on Ctrl+C. The tracks are stopped on every exit.
+
+If the cup drops out of view, the robot turns back toward the side it was last seen on. Near the cup, forward pulses shorten to `CLOSE_SECONDS` (0.3 s), and an off-center cup that is already near is corrected by turning in place, so the claw does not push it away. `DRIVE_SECONDS` (0.6) and `SPIN_SECONDS` (0.4) set the other pulses.
 
 On an empty lane, `POST /floor` on the Jetson saves the floor. With the cup where the claw can reach:
 
@@ -26,6 +28,8 @@ python3 grab_cup.py --reach
 
 That prints `NEAR_H` and `NEAR_BOTTOM`. Export them, along with `LEFT_X` and `RIGHT_X` if the lane needs different side cutoffs, before the grab run. A confirmed cup also prints center, height, and bottom.
 
+The claw closes through `POST /grab`, which runs the gripper motor through robot-drive's Rust motor API. Check `GET /health` on port 8081 before the grab run. If the motor API is down, the robot stops at the cup and reports that the claw did not close.
+
 GAIA tool, once the typed run already grabs the cup:
 
 ```python
@@ -34,6 +38,5 @@ import grab_cup
 
 @tool
 def grab_the_cup() -> str:
-    grab_cup.grab_the_cup()
-    return "done"
+    return grab_cup.grab_the_cup()  # "Got the cup." or why it stopped
 ```
