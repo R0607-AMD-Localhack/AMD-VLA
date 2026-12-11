@@ -16,10 +16,10 @@ LEMONADE = os.environ.get("LEMONADE", "http://127.0.0.1:13305/api/v1").rstrip("/
 MODEL = os.environ.get("LEMONADE_MODEL", "Gemma-4-E2B-it-GGUF")
 MAX_LOOKS = int(os.environ.get("MAX_LOOKS", "8"))
 
-LEFT_X = 0.40
-RIGHT_X = 0.60
-NEAR_H = 0.28
-NEAR_BOTTOM = 0.55
+LEFT_X = float(os.environ.get("LEFT_X", "0.40"))
+RIGHT_X = float(os.environ.get("RIGHT_X", "0.60"))
+NEAR_H = float(os.environ.get("NEAR_H", "0.28"))
+NEAR_BOTTOM = float(os.environ.get("NEAR_BOTTOM", "0.55"))
 
 PULSES = {
     "none": ("I do not see the cup. Turning.", -0.6, 0.6),
@@ -130,6 +130,35 @@ def stop():
     request("POST", ROBOT + "/stop", {}, timeout=10)
 
 
+def box_ratios(box, eye_h, eye_w):
+    x, y, w, h = box
+    return (x + w / 2) / eye_w, h / eye_h, (y + h) / eye_h
+
+
+def report_reach():
+    look = json.loads(request("GET", ROBOT + "/look", timeout=20))
+    if look.get("frame"):
+        open("last_eye.jpg", "wb").write(base64.b64decode(look["frame"]))
+    box = look.get("box")
+    if not box:
+        print(
+            "No box. On an empty lane, POST /floor on the Jetson, then put the cup where the claw can reach.",
+            flush=True,
+        )
+        return 1
+    center, height_ratio, bottom_ratio = box_ratios(box, look["height"], look["width"])
+    near_bottom = max(0.0, bottom_ratio - 0.02)
+    print(
+        f"center {center:.2f}  height {height_ratio:.2f}  bottom {bottom_ratio:.2f}",
+        flush=True,
+    )
+    print(
+        f"When the claw can reach this cup: NEAR_H={height_ratio:.2f} NEAR_BOTTOM={near_bottom:.2f}",
+        flush=True,
+    )
+    return 0
+
+
 def grab_the_cup():
     for _ in range(MAX_LOOKS):
         look = json.loads(request("GET", ROBOT + "/look", timeout=20))
@@ -148,6 +177,11 @@ def grab_the_cup():
         if not is_cup:
             pulse("none")
             continue
+        center, height_ratio, bottom_ratio = box_ratios(box, look["height"], look["width"])
+        print(
+            f"Cup box center {center:.2f}, height {height_ratio:.2f}, bottom {bottom_ratio:.2f}.",
+            flush=True,
+        )
         horizontal, distance = classify(box, look["height"], look["width"])
         if horizontal == "center" and distance == "near":
             print("The cup is in reach. Stopping. Closing the claw.", flush=True)
@@ -168,6 +202,8 @@ def grab_the_cup():
 
 
 def main():
+    if "--reach" in sys.argv[1:]:
+        return report_reach()
     sentence = " ".join(sys.argv[1:]).strip()
     if not sentence:
         sentence = input("Sentence: ").strip()

@@ -52,12 +52,12 @@ The cup is a light paper cup on a brown wooden floor. On the left-eye image:
 3. If that contour is smaller than about 2% of the eye, there is no cup.
 4. From the box, code fills the three fields the drive table uses:
    - `horizontal`: center of the box compared with the eye width. Below 0.40 is left, above 0.60 is right, otherwise center.
-   - `distance`: height of the box compared with 480. Under about 0.18 is far. Over about 0.28, and the bottom of the box in the lower part of the eye, is near. Overwrite those two cutoffs once, from a photo taken with the cup sitting where the claw can reach it.
+   - `distance`: height of the box compared with the eye. `NEAR_H` defaults to 0.28 and `NEAR_BOTTOM` defaults to 0.55. A box is near when its height is at least `NEAR_H` and its bottom is below `NEAR_BOTTOM` of the eye.
 5. Draw that rectangle on the eye image in the GUI, with the center marked. That picture is what the judges see.
 
 Lemonade still has a job. The Jetson already cropped the box. Gemma sees that crop and answers one question.
 
-If the first real frame shows the white threshold grabbing the whole floor, photograph the empty floor, subtract it, and keep the bright difference. Do not switch to a downloaded detector.
+On an empty lane, `POST /floor` on robot-drive saves that eye and removes those bright pixels from later masks. With the cup where the claw can reach, `python3 grab_cup.py --reach` prints `NEAR_H` and `NEAR_BOTTOM` for that photo. Export them before the grab run. The same ratios print on every confirmed cup during the loop.
 
 ## The model
 
